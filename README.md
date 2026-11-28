@@ -7,6 +7,8 @@ stock and prices, and moves orders through fulfillment. Built for the Arrowstack
 Full Stack Development internship (Project 1).
 
 **Author:** Reyhana Hamza
+**Live demo:** https://b2b-orders-website.onrender.com
+(free hosting sleeps when idle, so the first request can take about a minute)
 
 ## Stakeholder and problem
 
@@ -18,22 +20,27 @@ product variants, and records every important action in an audit log.
 
 ## Features
 
-**Buyer:** register (then wait for approval), log in, browse products, cart,
-checkout with pickup or delivery, submit a payment reference (and resubmit if
-rejected), cancel an unpaid order, track orders, view invoices.
+**Public:** landing page describing the platform, with Sign in and Create
+account.
 
-**Admin:** approve or reject buyers, create products and variants, change price
-and stock, verify or reject payments, move orders to ready for pickup, out for
-delivery, or completed.
+**Buyer:** register (then wait for approval), log in, browse products with
+photos, search by name, shade, SKU or brand, filter by brand and in-stock,
+sort by name or price, cart, checkout with pickup or delivery, submit a
+payment reference (and resubmit if rejected), cancel an unpaid order, track
+orders, view invoices.
+
+**Admin:** approve or reject buyers, create products and variants, set product
+and shade images, change price and stock, verify or reject payments, move
+orders to ready for pickup, out for delivery, or completed.
 
 ## Tech stack
 
-React (Vite) and React Router, Node.js with Express (ES modules), PostgreSQL 16,
-JWT with bcrypt, Docker Compose, nginx for the frontend, and the Node built-in
-test runner. Docker is used for the database and deployment; the handbook's
-suggested NestJS was replaced by Express (documented in `docs/decisions.md`).
+React (Vite), React Router and CSS Modules, Node.js with Express (ES modules),
+PostgreSQL 16, JWT with bcrypt, Docker Compose, nginx for the frontend in
+Docker, and the Node built-in test runner. The handbook's suggested NestJS was
+replaced by Express (documented in `docs/decisions.md`).
 
-## How to run
+## How to run locally
 
 Requirements: Docker Desktop. (Node 20 or newer is only needed to run tests.)
 
@@ -50,7 +57,7 @@ Requirements: Docker Desktop. (Node 20 or newer is only needed to run tests.)
    ```bash
    docker compose up --build
    ```
-3. In a second terminal, seed the database (creates demo users and products):
+3. In a second terminal, seed the local database (demo users and products):
    ```bash
    docker compose exec api node src/seed-admin.js
    docker compose exec api node src/seed-catalog.js
@@ -63,44 +70,68 @@ Requirements: Docker Desktop. (Node 20 or newer is only needed to run tests.)
 | API | http://localhost:3000 (health check: `/health`) |
 | PostgreSQL | localhost:5432 |
 
-**Demo Credentials (local testing only):**
-- **Admin:** `admin@demo.com` / `demo1234` (or click "Demo Admin" on the login page)
-- **Buyer:** `buyer@demo.com` / `demo1234` (or click "Demo Buyer" on the login page)
+**Demo credentials (local only):**
+- Admin: `admin@demo.com` / `demo1234` (or the "Demo Admin" button on the login page)
+- Buyer: `buyer@demo.com` / `demo1234` (or the "Demo Buyer" button)
 
-> ⚠️ **Limitation:** These demo accounts are for local development and portfolio review only. Never run the `seed-admin.js` or `seed-catalog.js` scripts against a live production server, as they create accounts with a publicly known password.
+> **Warning:** these accounts have a publicly known password. Never run
+> `seed-admin.js` or `seed-catalog.js` against a live server.
 
-**First walkthrough:** register a buyer on the Register page, log in as admin
-and approve it under Buyers, create a product under Products, then log in as
-the buyer and place an order. Submit a payment reference, verify it as admin
-under Payments, and view the invoice under My orders.
+**Quick walkthrough:** log in as the demo buyer, add products to the cart,
+check out, and submit a payment reference. Log in as the demo admin, verify it
+under Payments, move the order on under Orders, then view the invoice as the
+buyer under My orders. To try registration, register a new buyer and approve it
+under Buyers.
 
 Stop with `docker compose stop`. `docker compose down -v` deletes all data.
+
+## Deployment
+
+Live demo: https://b2b-orders-website.onrender.com
+
+| Piece | Where |
+|---|---|
+| Website | Render Static Site (`frontend/`, build `npm ci && npm run build`, rewrite `/*` to `/index.html`) |
+| API | Render Web Service, Docker (`backend/`), runs migrations on start |
+| Database | Render PostgreSQL (Frankfurt) |
+
+API environment variables: `DATABASE_URL`, `DATABASE_SSL`, `JWT_SECRET`,
+`CORS_ORIGIN`. Website build variable: `VITE_API_URL`.
+
+The live admin is created with `backend/src/seed-prod-admin.js`, which reads
+`ADMIN_EMAIL` and `ADMIN_PASSWORD` (at least 12 characters) from the
+environment. The demo seed scripts are for local use only. A custom domain was
+attempted, but its certificate stayed pending, so the Render address is used.
 
 ## Project structure
 
 ```
 backend/
-  migrations/        numbered SQL files, applied once and recorded
+  migrations/        numbered SQL files 001-004, applied once and recorded
   src/
-    db/              connection pool
+    db/              connection pool (SSL optional via DATABASE_SSL)
     middleware/      requireAuth, requireRole
     modules/         auth, admin, products, cart, orders
                      (routes + controller [+ service] per feature)
     migrate.js       migration runner
-    seed-admin.js    creates the admin account
+    seed-admin.js    local demo users
+    seed-catalog.js  local demo products
+    seed-prod-admin.js  production admin from environment variables
   tests/             automated tests
-frontend/            React app, served by nginx in Docker
-docs/                requirements, decisions, work log, test evidence
+frontend/            React app (pages, components, CSS Modules)
+docs/                requirements, decisions, work log, test evidence, screenshots
 docker-compose.yml   db + api + web
 ```
 
 ## Database
 
 Ten tables: `users`, `products`, `product_variants`, `carts`, `cart_items`,
-`orders`, `order_items`, `payments`, `invoices`, `audit_logs`. Schema changes
-are numbered migrations in `backend/migrations/`; the runner records applied
-files in `schema_migrations` and skips them next time. Old migrations are never
-edited.
+`orders`, `order_items`, `payments`, `invoices`, `audit_logs`.
+
+Four migrations: initial schema (001), unique cart per buyer (002), `image_url`
+on products (003), and `image_url` on variants (004). A variant's image falls
+back to its product's image (`COALESCE`). The runner records applied files in
+`schema_migrations` and skips them next time. Old migrations are never edited.
 
 ## Key rules
 
@@ -126,15 +157,16 @@ edited.
   `completed`; also `payment_rejected` and `cancelled`. Invalid moves return 409.
 - **Roles:** buyers must be approved by an admin before they can log in.
   Buyers see only their own orders; other buyers' orders return 404.
-- **Audit log:** buyer approvals, product creation, variant updates, orders,
-  payments and status changes record who did what and when.
+- **Audit log:** buyer approvals, product creation, variant and image updates,
+  orders, payments and status changes record who did what and when.
+- **Image links:** only http and https links up to 500 characters are accepted.
 
 ## API overview
 
 | Area | Endpoints |
 |---|---|
 | Auth | `POST /api/auth/register`, `POST /api/auth/login` |
-| Products | `GET /api/products`; admin: `POST /api/products`, `PATCH /api/products/variants/:id` |
+| Products | `GET /api/products`; admin: `POST /api/products`, `PATCH /api/products/variants/:id`, `PATCH /api/products/:id/image`, `PATCH /api/products/variants/:id/image` |
 | Cart (buyer) | `GET /api/cart`, `POST /api/cart/items`, `DELETE /api/cart/items/:variantId` |
 | Orders (buyer) | `GET/POST /api/orders`, `POST /api/orders/:id/payment`, `POST /api/orders/:id/cancel`, `GET /api/orders/:id/invoice` |
 | Admin | `GET/PATCH /api/admin/buyers`, `GET/PATCH /api/admin/payments`, `GET /api/admin/orders`, `PATCH /api/admin/orders/:id/status` |
@@ -159,10 +191,11 @@ npm run start:test
 npm test
 ```
 
-24 tests cover registration and approval, role access, stock reservation
-(including two buyers checking out the last unit at the same moment), payment
-verification, rejection and resubmission, duplicate references, cancel, and
-admin stock updates. Output is saved in `docs/test-evidence.txt`.
+24 tests cover registration and approval, role access, product images, stock
+reservation (including two buyers checking out the last unit at the same
+moment), payment verification, rejection and resubmission, duplicate
+references, cancel, and admin stock updates. Output is saved in
+`docs/test-evidence.txt`.
 
 ## Requirements and evidence
 
@@ -174,7 +207,9 @@ admin stock updates. Output is saved in `docs/test-evidence.txt`.
 | Same payment reference cannot be reused | `payments.test.js`: second use returns 409 |
 | Admin can verify or reject payments | `payments.test.js`: verify deducts stock, reject keeps the reservation and allows resubmission |
 | Important actions are in the audit log | Manual check (see `docs/screenshots/`): query of `audit_logs`; not yet an automated test |
-| Pickup or delivery is selectable | Checked manually in the browser and API (delivery without an address returns 400); not yet an automated test |
+| Pickup or delivery is selectable | Checked manually in the browser, locally and on the live site (delivery without an address returns 400); not yet an automated test |
+| Runs from a clean start | `docker compose down -v` then `docker compose up --build` rebuilds everything; migrations apply automatically |
+| Works online | Full flow tested on the live site: register, approve, order, pay, verify, invoice |
 
 ## Limitations and next steps
 
@@ -182,16 +217,27 @@ admin stock updates. Output is saved in `docs/test-evidence.txt`.
   cancel manually). Stock stays reserved until then. Next step: a scheduled job.
 - Payments are verified manually; there is no real payment gateway.
 - The create-product form adds one variant at a time.
+- Product images are external links, with no file upload.
 - Tokens last one hour with no refresh; the token is stored in `localStorage`.
 - No notifications (email or SMS), ratings, or sales analytics.
-- The admin password is a local-testing default; production would use a secret
-  manager and a forced password change.
+- Demo accounts are for local use only; production uses its own admin with a
+  strong password.
+- Free hosting is not production-grade (the service sleeps, and the free
+  database may expire).
 - The test database must be created once by hand and is not reset between runs.
-- No pagination or rate limiting on the API.
-- For 10x the users: add database indexes on order lookups, pagination, a job
-  queue for background work, and run several API instances behind a load balancer.
+- Product search and filters run in the browser; with a large catalog they
+  should move to the server with pagination.
+- No rate limiting on the API.
+- For 10x the users: add database indexes on order lookups, server-side search
+  and pagination, a job queue for background work, and run several API
+  instances behind a load balancer.
+
+## Credits
+
+Product and landing page photos: (your source, for example Unsplash or Pexels,
+with photographer names if required). Icons: lucide-react.
 
 ## Documentation
 
-`docs/requirements.md`, `docs/decisions.md` (14 design decisions with trade-offs),
-`docs/work-log.md`, `docs/test-evidence.txt`.
+`docs/requirements.md`, `docs/decisions.md` (design decisions with trade-offs),
+`docs/work-log.md`, `docs/test-evidence.txt`, `docs/screenshots/`.
